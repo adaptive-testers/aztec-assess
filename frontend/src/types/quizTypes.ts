@@ -60,6 +60,16 @@ export interface InstructorQuestion {
   correct_index: number;
   difficulty: Difficulty;
   created_by?: number;
+  is_ai_generated?: boolean;
+  ai_review_status?: "PENDING_REVIEW" | "APPROVED";
+  ai_citations?: {
+    title: string;
+    uri?: string;
+    source?: string;
+    document_name?: string;
+    snippet?: string;
+    page_label?: string;
+  }[];
   is_active: boolean;
   created_at: string;
   topics?: string[];

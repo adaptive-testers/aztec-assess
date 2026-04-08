@@ -20,5 +20,6 @@ headers: {
     'Content-Type': 'application/json',
 },
 withCredentials: true, // this allows you to send HTTP-only cookies (refresh token)
-timeout: 5000, // Set a request timeout
+// Question-generation uploads run GCS + Gemini File Search indexing (often >5s).
+timeout: 120_000,
 });

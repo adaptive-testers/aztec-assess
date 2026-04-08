@@ -23,6 +23,7 @@ import type {
 } from "../../types/quizTypes";
 import StudentQuizList from "../StudentQuizzes/StudentQuizList";
 
+import { formatApiError } from "./apiError";
 import CreateChapterModal from "./CreateChapterModal";
 import CreateQuizModal, { type CreateQuizPayload } from "./CreateQuizModal";
 import DraftQuizzesModal, { type DraftQuiz } from "./DraftQuizzesModal";
@@ -86,26 +87,6 @@ function humanDate(iso?: string | null) {
   return d.toLocaleDateString();
 }
 
-/** Format API error: 400 field-level (field_name: ["msg"]), 403/404 detail, or fallback. */
-function formatApiError(err: unknown, fallback: string): string {
-  if (!(err instanceof axios.AxiosError)) return fallback;
-  if (err.response?.status === 404) return "Course not found.";
-  const data = err.response?.data;
-  if (data && typeof data === "object" && !Array.isArray(data)) {
-    const d = data as Record<string, unknown>;
-    if (typeof d.detail === "string") return d.detail;
-    const parts: string[] = [];
-    for (const [key, value] of Object.entries(d)) {
-      if (key === "detail") continue;
-      if (Array.isArray(value) && value.every((v) => typeof v === "string"))
-        parts.push(`${key}: ${(value as string[]).join(" ")}`);
-      else if (typeof value === "string") parts.push(`${key}: ${value}`);
-    }
-    if (parts.length > 0) return parts.join("; ");
-  }
-  return (err.response?.data as { message?: string })?.message ?? err.message ?? fallback;
-}
-
 function toUiQuiz(q: ApiQuiz): UiQuiz {
   return {
     id: q.id,
@@ -116,7 +97,7 @@ function toUiQuiz(q: ApiQuiz): UiQuiz {
   };
 }
 
-/** Map API question to ManageQuestionsModal display shape. API has no source field; use "manual" for list UI. */
+/** Map API question to ManageQuestionsModal display shape. */
 function apiQuestionToManageItem(
   q: ApiQuestion,
   creatorNameById: Record<number, string>,
@@ -131,11 +112,12 @@ function apiQuestionToManageItem(
   const difficulty = q.difficulty.toLowerCase() as "easy" | "medium" | "hard";
   return {
     id: String(q.id),
-    source: "manual",
+    source: q.is_ai_generated ? "ai" : "manual",
     difficulty,
     prompt: q.prompt,
     topics: (q.topics ?? []).map((id) => topicsMap[id] || id),
     choices,
+    citations: q.ai_citations ?? [],
     created_by: q.created_by,
     created_by_name: q.created_by != null ? creatorNameById[q.created_by] : undefined,
     created_at: q.created_at,
@@ -499,6 +481,8 @@ export default function CoursePage() {
   const [chapterQuestionsLoading, setChapterQuestionsLoading] = useState(false);
   const [chapterQuestionsLoadingMore, setChapterQuestionsLoadingMore] = useState(false);
   const [chapterQuestionsTotalCount, setChapterQuestionsTotalCount] = useState(0);
+  const [chapterQuestionsAiCount, setChapterQuestionsAiCount] = useState(0);
+  const [chapterQuestionsManualCount, setChapterQuestionsManualCount] = useState(0);
   const [chapterQuestionsNextUrl, setChapterQuestionsNextUrl] = useState<string | null>(null);
   const [chapterQuestionsError, setChapterQuestionsError] = useState<
     string | null
@@ -547,14 +531,14 @@ export default function CoursePage() {
     return quizzes.filter((q) => q.chapterId === activeChapterId);
   }, [activeChapterId, quizzes]);
 
-  /** Question bank counts from API (AI/Manual not in API → show total only, badges unclickable) */
+  /** Question bank counts from API */
   const questionBankCounts = useMemo(
     () => ({
       total: chapterQuestionsTotalCount,
-      ai: 0,
-      manual: chapterQuestionsTotalCount,
+      ai: chapterQuestionsAiCount,
+      manual: chapterQuestionsManualCount,
     }),
-    [chapterQuestionsTotalCount],
+    [chapterQuestionsAiCount, chapterQuestionsManualCount, chapterQuestionsTotalCount],
   );
 
   // ---------- COURSE TITLE (for header) ----------
@@ -681,6 +665,8 @@ export default function CoursePage() {
     setChapterQuestions([]);
     setChapterQuestionsNextUrl(null);
     setChapterQuestionsTotalCount(0);
+    setChapterQuestionsAiCount(0);
+    setChapterQuestionsManualCount(0);
     setChapterQuestionsError(null);
   }, [effectiveCourseId]);
 
@@ -706,24 +692,38 @@ export default function CoursePage() {
         let pageItems: ApiQuestion[] = [];
         let nextUrl: string | null = null;
         let totalCount = 0;
+        let aiCount: number | null = null;
+        let manualCount: number | null = null;
 
         if (Array.isArray(data)) {
           pageItems = data as ApiQuestion[];
           totalCount = pageItems.length;
+          aiCount = pageItems.filter((question) => question.is_ai_generated).length;
+          manualCount = pageItems.length - aiCount;
         } else if (data && typeof data === "object") {
           const paginated = data as {
             count?: number;
             next?: string | null;
             results?: unknown[];
+            ai_generated_count?: number;
+            manual_count?: number;
           };
           if (Array.isArray(paginated.results)) {
             pageItems = paginated.results as ApiQuestion[];
             nextUrl = typeof paginated.next === "string" ? paginated.next : null;
             totalCount =
               typeof paginated.count === "number" ? paginated.count : pageItems.length;
+            aiCount =
+              typeof paginated.ai_generated_count === "number"
+                ? paginated.ai_generated_count
+                : null;
+            manualCount =
+              typeof paginated.manual_count === "number" ? paginated.manual_count : null;
           } else {
             pageItems = parseListResponse<ApiQuestion>(data);
             totalCount = pageItems.length;
+            aiCount = pageItems.filter((question) => question.is_ai_generated).length;
+            manualCount = pageItems.length - aiCount;
           }
         }
 
@@ -733,6 +733,16 @@ export default function CoursePage() {
           if (append) return totalCount || prev;
           return totalCount || pageItems.length;
         });
+        setChapterQuestionsAiCount((prev) => {
+          if (typeof aiCount === "number") return aiCount;
+          if (append) return prev;
+          return pageItems.filter((question) => question.is_ai_generated).length;
+        });
+        setChapterQuestionsManualCount((prev) => {
+          if (typeof manualCount === "number") return manualCount;
+          if (append) return prev;
+          return pageItems.filter((question) => !question.is_ai_generated).length;
+        });
       } catch (err) {
         setChapterQuestionsError(
           formatApiError(err, "Failed to load questions."),
@@ -740,6 +750,8 @@ export default function CoursePage() {
         if (!append) {
           setChapterQuestions([]);
           setChapterQuestionsTotalCount(0);
+          setChapterQuestionsAiCount(0);
+          setChapterQuestionsManualCount(0);
           setChapterQuestionsNextUrl(null);
         }
       } finally {
@@ -759,6 +771,8 @@ export default function CoursePage() {
       setChapterQuestionsLoading(false);
       setChapterQuestionsLoadingMore(false);
       setChapterQuestionsTotalCount(0);
+      setChapterQuestionsAiCount(0);
+      setChapterQuestionsManualCount(0);
       setChapterQuestionsNextUrl(null);
       setChapterQuestionsError(null);
     }
@@ -1297,14 +1311,12 @@ export default function CoursePage() {
               ) : (
                 <>
                   <div
-                    title="Source not in API"
-                    className="inline-flex h-[37px] items-center rounded-md border border-[#404040] bg-[#151515] px-4 text-[13px] leading-5 text-[#A1A1AA] cursor-not-allowed pointer-events-none opacity-80"
+                    className="inline-flex h-[37px] items-center rounded-md border border-[#404040] bg-[#151515] px-4 text-[13px] leading-5 text-[#A1A1AA]"
                   >
                     {questionBankCounts.ai} AI Generated
                   </div>
                   <div
-                    title="Source not in API"
-                    className="inline-flex h-[37px] items-center rounded-md border border-[#404040] bg-[#151515] px-4 text-[13px] leading-5 text-[#A1A1AA] cursor-not-allowed pointer-events-none opacity-80"
+                    className="inline-flex h-[37px] items-center rounded-md border border-[#404040] bg-[#151515] px-4 text-[13px] leading-5 text-[#A1A1AA]"
                   >
                     {questionBankCounts.manual} Manual
                   </div>
@@ -1405,6 +1417,12 @@ export default function CoursePage() {
           onClose={() => {
             setManageQuestionsOpen(false);
             setEditingQuestion(null);
+          }}
+          chapterId={activeChapterId}
+          onQuestionsGenerated={() => {
+            if (activeChapterId) {
+              void fetchChapterQuestions(activeChapterId);
+            }
           }}
           questions={manageQuestionItems}
           loading={chapterQuestionsLoading}

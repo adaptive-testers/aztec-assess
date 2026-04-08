@@ -43,6 +43,14 @@ export const QUIZZES = {
   CHAPTER_DETAIL: (chapterId: number | string) => `/chapters/${chapterId}/`,
   QUESTIONS_BY_CHAPTER: (chapterId: number | string) => `/chapters/${chapterId}/questions/`,
   QUESTION_IMPORT_BY_CHAPTER: (chapterId: number | string) => `/chapters/${chapterId}/questions/import/`,
+  QUESTION_GENERATION_MATERIALS: (chapterId: number | string) =>
+    `/chapters/${chapterId}/question-generation/materials/`,
+  QUESTION_GENERATION_MATERIAL_DETAIL: (
+    chapterId: number | string,
+    materialId: string,
+  ) => `/chapters/${chapterId}/question-generation/materials/${materialId}/`,
+  QUESTION_GENERATION_GENERATE: (chapterId: number | string) =>
+    `/chapters/${chapterId}/question-generation/generate/`,
   QUESTION_DETAIL: (questionId: number | string) => `/questions/${questionId}/`,
   QUIZZES_BY_CHAPTER: (chapterId: number | string) => `/chapters/${chapterId}/quizzes/`,
   QUIZ_DETAIL: (quizId: number | string) => `/quizzes/${quizId}/`,

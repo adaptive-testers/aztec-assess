@@ -163,7 +163,7 @@ describe("Instructor Quiz Page", () => {
     expect(quizCreateCall?.[1]).not.toHaveProperty("chapter");
   });
 
-  it("shows total count from first page and loads next page on demand", async () => {
+  it("shows aggregate question counts and loads next page on demand", async () => {
     const firstPage = Array.from({ length: 10 }, (_, i) => ({
       id: i + 1,
       chapter: 1,
@@ -225,6 +225,8 @@ describe("Instructor Quiz Page", () => {
         return Promise.resolve({
           data: {
             count: 12,
+            ai_generated_count: 3,
+            manual_count: 9,
             next: `${QUIZZES.QUESTIONS_BY_CHAPTER(1)}?page=2`,
             results: firstPage,
           },
@@ -241,6 +243,8 @@ describe("Instructor Quiz Page", () => {
     renderPage();
 
     expect(await screen.findByText(/12 questions/i)).toBeInTheDocument();
+    expect(screen.getByText(/3 ai generated/i)).toBeInTheDocument();
+    expect(screen.getByText(/9 manual/i)).toBeInTheDocument();
     expect(privateApi.get).not.toHaveBeenCalledWith(
       `${QUIZZES.QUESTIONS_BY_CHAPTER(1)}?page=2`,
     );

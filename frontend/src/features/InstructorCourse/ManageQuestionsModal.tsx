@@ -1,4 +1,4 @@
-// Source (Manual/AI) is display-only; API has no source field.
+// Source (Manual/AI) comes from API question metadata when available.
 import * as React from "react";
 import {
   FiCheck,
@@ -15,6 +15,7 @@ import { type Topic } from "../../types/quizTypes";
 
 import CreateQuestionModal from "./CreateQuestionModal";
 import TopicModal from "./TopicModal";
+import GenerateQuestionsModal from "./GenerateQuestionsModal";
 
 type QuestionSource = "ai" | "manual";
 type Difficulty = "easy" | "medium" | "hard";
@@ -33,6 +34,7 @@ export interface ManageQuestionItem {
   prompt: string;
   topics?: string[];
   choices?: ManageQuestionChoice[];
+  citations?: { title: string; uri?: string; source?: string }[];
   created_by?: number;
   created_by_name?: string;
   created_at?: string;
@@ -42,6 +44,8 @@ export interface ManageQuestionItem {
 export interface ManageQuestionsModalProps {
   open: boolean;
   onClose: () => void;
+  chapterId?: number | null;
+  onQuestionsGenerated?: () => void;
 
   /** Questions from API  */
   questions?: ManageQuestionItem[];
@@ -92,8 +96,6 @@ export interface ManageQuestionsModalProps {
   /** Called when user clicks Create Question button to open creation modal. */
   onCreateQuestion?: () => void;
 
-  // Not in API – buttons left unclickable
-  onGenerateQuestion?: () => void;
   onFilter?: () => void;
   onSort?: () => void;
   onLoadMore?: () => void | Promise<void>;
@@ -153,6 +155,8 @@ function formatQuestionDate(iso: string): string {
 export default function ManageQuestionsModal({
   open,
   onClose,
+  chapterId,
+  onQuestionsGenerated,
   questions = [],
   loading = false,
   loadingMore = false,
@@ -190,6 +194,7 @@ export default function ManageQuestionsModal({
   const [createQuestionOpen, setCreateQuestionOpen] = React.useState(false);
   const [topicFilterModalOpen, setTopicFilterModalOpen] = React.useState(false);
   const [selectedTopicFilters, setSelectedTopicFilters] = React.useState<string[]>([]);
+  const [generateQuestionOpen, setGenerateQuestionOpen] = React.useState(false);
 
   const hasActiveFilters = difficultyFilters.size > 0;
   const hasTopicFilters = selectedTopicFilters.length > 0;
@@ -355,11 +360,12 @@ export default function ManageQuestionsModal({
 
                     <button
                       type="button"
-                      disabled
-                      title="Not in API"
-                      className="h-[39px] rounded-[6px] border border-[#404040] bg-transparent px-4 text-[14px] font-medium leading-[21px] text-[#A1A1AA] cursor-not-allowed opacity-60 pointer-events-none"
+                      onClick={() => setGenerateQuestionOpen(true)}
+                      disabled={!chapterId}
+                      title={!chapterId ? "Select a chapter first" : undefined}
+                      className="h-[39px] rounded-[6px] border border-[#404040] bg-transparent px-4 text-[14px] font-medium leading-[21px] text-[#A1A1AA] hover:bg-[#202020] disabled:cursor-not-allowed disabled:opacity-60"
                     >
-                      Generate Question
+                      Generate Questions
                     </button>
                   </div>
 
@@ -864,6 +870,15 @@ export default function ManageQuestionsModal({
         onClearAll={() => setSelectedTopicFilters([])}
         onCreateTopic={onCreateTopic}
         onDeleteTopics={onDeleteTopics}
+      />
+      <GenerateQuestionsModal
+        open={generateQuestionOpen}
+        chapterId={chapterId}
+        onClose={() => setGenerateQuestionOpen(false)}
+        onSuccess={() => {
+          onQuestionsGenerated?.();
+          void onEnsureAllQuestionsLoaded?.();
+        }}
       />
     </div>
   );

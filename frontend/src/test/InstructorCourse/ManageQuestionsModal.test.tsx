@@ -181,7 +181,7 @@ describe("ManageQuestionsModal", () => {
     expect(screen.getByRole("dialog")).toBeInTheDocument();
 
     expect(screen.getByRole("button", { name: "Create Question" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Generate Question" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Generate Questions" })).toBeDisabled();
 
     expect(screen.getByRole("button", { name: "Filter" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Sort" })).toBeInTheDocument();
