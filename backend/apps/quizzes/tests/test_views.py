@@ -8,7 +8,13 @@ from rest_framework import status
 from rest_framework.test import APIClient
 
 from apps.courses.models import CourseMembership, CourseRole, Topic
-from apps.quizzes.models import Chapter, Difficulty, Question, Quiz
+from apps.quizzes.models import (
+    Chapter,
+    Difficulty,
+    Question,
+    QuestionReviewStatus,
+    Quiz,
+)
 from apps.quizzes.tests.test_utils import (
     make_attempt,
     make_course_and_chapter,
@@ -271,6 +277,41 @@ class QuestionListCreateViewTests(TestCase):
         ids = [q["id"] for q in results]
         self.assertIn(q1.id, ids)
         self.assertNotIn(q2.id, ids)
+
+    def test_list_questions_returns_manual_and_ai_counts(self):
+        """Test that list response includes aggregate manual/ai counts for chapter."""
+        self.client.force_authenticate(user=self.owner)
+        make_question(
+            self.chapter,
+            prompt="Manual question",
+            correct_index=0,
+        )
+        ai_question = make_question(
+            self.chapter,
+            prompt="AI question",
+            correct_index=0,
+        )
+        ai_question.is_ai_generated = True
+        ai_question.save(update_fields=["is_ai_generated"])
+
+        archived_ai = make_question(
+            self.chapter,
+            prompt="Archived AI question",
+            correct_index=0,
+        )
+        archived_ai.is_ai_generated = True
+        archived_ai.is_active = False
+        archived_ai.save(update_fields=["is_ai_generated", "is_active"])
+
+        url = reverse(
+            "question-list-create",
+            kwargs={"chapter_id": self.chapter.id},
+        )
+        res = self.client.get(url)
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertIsInstance(res.data, dict)
+        self.assertEqual(res.data.get("manual_count"), 1)
+        self.assertEqual(res.data.get("ai_generated_count"), 1)
 
     def test_create_question_with_topics_associates_topics(self):
         """Test that creating a question with topic_ids associates topics correctly."""
@@ -536,6 +577,30 @@ class QuestionBulkImportViewTests(TestCase):
         existing.refresh_from_db()
         self.assertEqual(existing.correct_index, 2)
         self.assertEqual(existing.difficulty, Difficulty.HARD)
+
+    def test_bulk_import_persists_ai_metadata(self):
+        self.client.force_authenticate(user=self.owner)
+        payload = {
+            "questions": [
+                {
+                    "prompt": "Generated question",
+                    "choices": ["A", "B", "C", "D"],
+                    "correct_index": 2,
+                    "difficulty": "MEDIUM",
+                    "is_ai_generated": True,
+                    "ai_citations": [
+                        {"title": "Lecture Notes 2", "uri": "", "source": "material"}
+                    ],
+                }
+            ]
+        }
+        response = self.client.post(self.url, payload, format="json")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        created = Question.objects.get(chapter=self.chapter, prompt="Generated question")
+        self.assertTrue(created.is_ai_generated)
+        self.assertEqual(created.ai_review_status, QuestionReviewStatus.PENDING_REVIEW)
+        self.assertEqual(created.ai_citations[0]["title"], "Lecture Notes 2")
 
     def test_bulk_import_forbidden_for_non_staff(self):
         self.client.force_authenticate(user=self.student)

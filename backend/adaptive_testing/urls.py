@@ -32,6 +32,8 @@ def build_urlpatterns() -> list:
         path("api/", include("apps.courses.urls")),
         # Quizzes API routes
         path("api/", include("apps.quizzes.urls")),
+        # Question generation API routes
+        path("api/", include("apps.question_generation.urls")),
     ]
 
     if settings.ENABLE_DJANGO_ADMIN:

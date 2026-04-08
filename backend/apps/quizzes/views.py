@@ -16,7 +16,14 @@ from rest_framework.views import APIView
 from apps.courses.models import Course, CourseMembership, CourseRole
 from apps.courses.permissions import user_role
 
-from .models import AttemptStatus, Chapter, Question, Quiz, QuizAttempt
+from .models import (
+    AttemptStatus,
+    Chapter,
+    Question,
+    QuestionReviewStatus,
+    Quiz,
+    QuizAttempt,
+)
 from .serializers import (
     AttemptAnswerSubmitSerializer,
     AttemptDetailSerializer,
@@ -129,7 +136,21 @@ class QuestionListCreateView(generics.ListCreateAPIView):
         chapter = self.get_chapter()
         if not is_course_staff(request.user, chapter.course):
             return Response({"detail": "Not allowed."}, status=status.HTTP_403_FORBIDDEN)
-        return super().list(request, *_args, **_kwargs)
+        queryset = self.filter_queryset(self.get_queryset())
+        ai_generated_count = queryset.filter(is_ai_generated=True).count()
+        manual_count = queryset.filter(is_ai_generated=False).count()
+
+        page = self.paginate_queryset(queryset)
+        if page is not None:
+            serializer = self.get_serializer(page, many=True)
+            response = self.get_paginated_response(serializer.data)
+            if isinstance(response.data, dict):
+                response.data["ai_generated_count"] = ai_generated_count
+                response.data["manual_count"] = manual_count
+            return response
+
+        serializer = self.get_serializer(queryset, many=True)
+        return Response(serializer.data)
 
     def create(self, request: Request, *_args: Any, **_kwargs: Any) -> Response:
         chapter = self.get_chapter()
@@ -203,6 +224,13 @@ class QuestionBulkImportView(APIView):
                 existing.choices = item["choices"]
                 existing.correct_index = item["correct_index"]
                 existing.difficulty = item["difficulty"]
+                existing.is_ai_generated = bool(item.get("is_ai_generated", False))
+                existing.ai_citations = item.get("ai_citations", [])
+                existing.ai_review_status = (
+                    QuestionReviewStatus.PENDING_REVIEW
+                    if existing.is_ai_generated
+                    else QuestionReviewStatus.APPROVED
+                )
                 existing.is_active = True
                 existing.save(
                     update_fields=[
@@ -210,6 +238,9 @@ class QuestionBulkImportView(APIView):
                         "choices",
                         "correct_index",
                         "difficulty",
+                        "is_ai_generated",
+                        "ai_citations",
+                        "ai_review_status",
                         "is_active",
                     ]
                 )
@@ -231,6 +262,13 @@ class QuestionBulkImportView(APIView):
                 correct_index=item["correct_index"],
                 difficulty=item["difficulty"],
                 created_by=request.user,
+                is_ai_generated=bool(item.get("is_ai_generated", False)),
+                ai_citations=item.get("ai_citations", []),
+                ai_review_status=(
+                    QuestionReviewStatus.PENDING_REVIEW
+                    if item.get("is_ai_generated", False)
+                    else QuestionReviewStatus.APPROVED
+                ),
             )
             by_prompt[normalized_prompt] = created
             summary["created"] += 1

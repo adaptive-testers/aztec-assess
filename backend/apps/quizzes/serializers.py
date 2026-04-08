@@ -40,11 +40,22 @@ class QuestionCreateUpdateSerializer(serializers.ModelSerializer):
             "correct_index",
             "difficulty",
             "created_by",
+            "is_ai_generated",
+            "ai_review_status",
+            "ai_citations",
             "is_active",
             "topics",
             "created_at",
         )
-        read_only_fields = ("id", "chapter", "created_by", "created_at")
+        read_only_fields = (
+            "id",
+            "chapter",
+            "created_by",
+            "created_at",
+            "is_ai_generated",
+            "ai_review_status",
+            "ai_citations",
+        )
 
     def validate_choices(self, value: object) -> list[Any]:
         if not isinstance(value, list) or len(value) != 4:
@@ -92,6 +103,12 @@ class QuestionImportItemSerializer(serializers.Serializer):
     choices = serializers.ListField(child=serializers.CharField(), min_length=4, max_length=4)
     correct_index = serializers.IntegerField(min_value=0, max_value=3)
     difficulty = serializers.ChoiceField(choices=Difficulty.choices)
+    is_ai_generated = serializers.BooleanField(required=False, default=False)
+    ai_citations = serializers.ListField(
+        child=serializers.DictField(child=serializers.CharField(allow_blank=True)),
+        required=False,
+        default=list,
+    )
 
     def validate_prompt(self, value: str) -> str:
         value = value.strip()
@@ -108,6 +125,15 @@ class QuestionImportItemSerializer(serializers.Serializer):
         if len(normalized) != 4:
             raise serializers.ValidationError("choices must be a list of 4 options.")
         return normalized
+
+    def validate_ai_citations(self, value: list[dict[str, str]]) -> list[dict[str, str]]:
+        for citation in value:
+            if not isinstance(citation, dict):
+                raise serializers.ValidationError("Each citation must be an object.")
+            title = citation.get("title")
+            if not isinstance(title, str) or not title.strip():
+                raise serializers.ValidationError("Each citation requires a non-empty title.")
+        return value
 
 
 class QuestionBulkImportSerializer(serializers.Serializer):

@@ -19,6 +19,11 @@ class Difficulty(models.TextChoices):
     HARD = "HARD", "Hard"
 
 
+class QuestionReviewStatus(models.TextChoices):
+    PENDING_REVIEW = "PENDING_REVIEW", "Pending Review"
+    APPROVED = "APPROVED", "Approved"
+
+
 class Question(models.Model):
     chapter = models.ForeignKey(Chapter, related_name="questions", on_delete=models.CASCADE)
     prompt = models.TextField()
@@ -26,6 +31,13 @@ class Question(models.Model):
     correct_index = models.IntegerField()  # 0..3
     difficulty = models.CharField(max_length=6, choices=Difficulty.choices, default=Difficulty.MEDIUM)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
+    is_ai_generated = models.BooleanField(default=False, db_index=True)
+    ai_review_status = models.CharField(
+        max_length=20,
+        choices=QuestionReviewStatus.choices,
+        default=QuestionReviewStatus.APPROVED,
+    )
+    ai_citations = models.JSONField(default=list, blank=True)
     is_active = models.BooleanField(default=True)
     topics = models.ManyToManyField(
         "courses.Topic",
