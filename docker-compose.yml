@@ -19,6 +19,12 @@ services:
       - MICROSOFT_CLIENT_ID=${MICROSOFT_CLIENT_ID}
       - MICROSOFT_TENANT_ID=${MICROSOFT_TENANT_ID}
       - MICROSOFT_REDIRECT_URI=${MICROSOFT_REDIRECT_URI:-http://localhost:5173}
+      - GEMINI_API_KEY=${GEMINI_API_KEY}
+      - GEMINI_QUESTION_GENERATION_MODEL=${GEMINI_QUESTION_GENERATION_MODEL:-gemini-3.1-flash-lite-preview}
+      - GCS_BUCKET_NAME=${GCS_BUCKET_NAME}
+      - GOOGLE_CLOUD_PROJECT=${GOOGLE_CLOUD_PROJECT:-}
+    volumes:
+      - ${HOME}/.config/gcloud:/home/appuser/.config/gcloud:ro
     command: /app/.venv/bin/python manage.py runserver 0.0.0.0:8000
 
   frontend-dev:

@@ -22,6 +22,9 @@ drf-spectacular = "^0.29.0"
 drf-spectacular-sidecar = "^2026.4.14"
 requests = "^2.33.1"
 gunicorn = "^25.3.0"
+google-genai = "^1.36.0"
+google-cloud-storage = "^3.6.0"
+pydantic = "^2.12.5"
 
 [tool.poetry.group.dev.dependencies]
 ruff = "^0.15.11"
@@ -135,6 +138,10 @@ module = "dj_database_url.*"
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
+module = "google.*"
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
 module = "apps.*.tests.*"
 disallow_untyped_defs = false
 
@@ -148,6 +155,11 @@ ignore_errors = true
 
 [[tool.mypy.overrides]]
 module = "apps.quizzes.tests.*"
+disallow_untyped_defs = false
+disable_error_code = ["attr-defined", "union-attr"]
+
+[[tool.mypy.overrides]]
+module = "apps.question_generation.tests.*"
 disallow_untyped_defs = false
 disable_error_code = ["attr-defined", "union-attr"]
 

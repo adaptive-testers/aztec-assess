@@ -64,6 +64,7 @@ LOCAL_APPS = [
     "apps.accounts",
     "apps.courses",
     "apps.quizzes",
+    "apps.question_generation",
 ]
 
 INSTALLED_APPS = DJANGO_APPS + THIRD_PARTY_APPS + LOCAL_APPS
@@ -142,6 +143,8 @@ USE_TZ = True
 
 STATIC_ROOT = os.path.join(BASE_DIR, "staticfiles")
 STATIC_URL = "static/"
+MEDIA_ROOT = os.path.join(BASE_DIR, "media")
+MEDIA_URL = "/media/"
 
 # Default primary key field type
 # https://docs.djangoproject.com/en/5.2/ref/settings/#default-auto-field
@@ -279,6 +282,15 @@ SECURE_REFERRER_POLICY = config(
     "SECURE_REFERRER_POLICY",
     default="strict-origin-when-cross-origin",
 )
+
+# AI question-generation settings (Gemini + File Search + storage).
+GEMINI_API_KEY = config("GEMINI_API_KEY", default="")
+GEMINI_QUESTION_GENERATION_MODEL = config(
+    "GEMINI_QUESTION_GENERATION_MODEL",
+    default="gemini-3.1-flash-lite-preview",
+)
+GCS_BUCKET_NAME = config("GCS_BUCKET_NAME", default="")
+GOOGLE_CLOUD_PROJECT = config("GOOGLE_CLOUD_PROJECT", default="")
 
 # Email Configuration (for password reset, etc.)
 EMAIL_BACKEND = (
