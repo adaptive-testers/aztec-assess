@@ -46,6 +46,16 @@ LOGGING = {
 # Disable CORS for tests
 CORS_ALLOW_ALL_ORIGINS = True
 
+# Keep auth/signup behavior deterministic in tests regardless of local env flags.
+SIGNUP_ALLOWLIST_ENABLED = False
+STUDENT_MODE_ONLY = False
+
+# Keep cookie assertions deterministic in tests regardless of local env values.
+COOKIE_SAMESITE = "Lax"
+COOKIE_SECURE = False
+SESSION_COOKIE_SECURE = False
+CSRF_COOKIE_SECURE = False
+
 # Use console email backend for tests
 EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
 
