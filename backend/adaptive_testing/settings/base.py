@@ -40,6 +40,36 @@ ENABLE_API_DOCS = config("ENABLE_API_DOCS", default=DEBUG, cast=bool)
 SIGNUP_ALLOWLIST_ENABLED = config("SIGNUP_ALLOWLIST_ENABLED", default=False, cast=bool)
 STUDENT_MODE_ONLY = config("STUDENT_MODE_ONLY", default=False, cast=bool)
 
+# Cache backend configuration.
+# Use REDIS_URL for shared, cross-worker cache semantics (recommended for rate limits).
+REDIS_URL = config("REDIS_URL", default="")
+CACHE_KEY_PREFIX = config("CACHE_KEY_PREFIX", default="aztec_assess")
+CACHE_DEFAULT_TIMEOUT = config("CACHE_DEFAULT_TIMEOUT", default=300, cast=int)
+if REDIS_URL:
+    CACHES = {
+        "default": {
+            "BACKEND": "django.core.cache.backends.redis.RedisCache",
+            "LOCATION": REDIS_URL,
+            "KEY_PREFIX": CACHE_KEY_PREFIX,
+            "TIMEOUT": CACHE_DEFAULT_TIMEOUT,
+            "OPTIONS": {
+                "socket_connect_timeout": 2,
+                "socket_timeout": 2,
+                "retry_on_timeout": True,
+                "health_check_interval": 30,
+            },
+        }
+    }
+else:
+    CACHES = {
+        "default": {
+            "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+            "LOCATION": f"{CACHE_KEY_PREFIX}-locmem",
+            "KEY_PREFIX": CACHE_KEY_PREFIX,
+            "TIMEOUT": CACHE_DEFAULT_TIMEOUT,
+        }
+    }
+
 # Application definition
 DJANGO_APPS = [
     "django.contrib.admin",
@@ -288,6 +318,38 @@ GEMINI_API_KEY = config("GEMINI_API_KEY", default="")
 GEMINI_QUESTION_GENERATION_MODEL = config(
     "GEMINI_QUESTION_GENERATION_MODEL",
     default="gemini-3.1-flash-lite-preview",
+)
+# Gemini-backed operation quota limits.
+QUESTION_GENERATION_RATE_LIMIT_ENABLED = config(
+    "QUESTION_GENERATION_RATE_LIMIT_ENABLED",
+    default=True,
+    cast=bool,
+)
+QUESTION_GENERATION_GLOBAL_LIMIT_PER_MINUTE = config(
+    "QUESTION_GENERATION_GLOBAL_LIMIT_PER_MINUTE",
+    default=15,
+    cast=int,
+)
+QUESTION_GENERATION_GLOBAL_LIMIT_PER_DAY = config(
+    "QUESTION_GENERATION_GLOBAL_LIMIT_PER_DAY",
+    default=500,
+    cast=int,
+)
+QUESTION_GENERATION_USER_LIMIT_PER_MINUTE = config(
+    "QUESTION_GENERATION_USER_LIMIT_PER_MINUTE",
+    default=10 if DEBUG else 2,
+    cast=int,
+)
+QUESTION_GENERATION_USER_LIMIT_PER_DAY = config(
+    "QUESTION_GENERATION_USER_LIMIT_PER_DAY",
+    default=300 if DEBUG else 50,
+    cast=int,
+)
+# Material upload validation policy.
+QUESTION_GENERATION_UPLOAD_MAX_FILE_SIZE_BYTES = config(
+    "QUESTION_GENERATION_UPLOAD_MAX_FILE_SIZE_BYTES",
+    default=10 * 1024 * 1024,
+    cast=int,
 )
 GCS_BUCKET_NAME = config("GCS_BUCKET_NAME", default="")
 GOOGLE_CLOUD_PROJECT = config("GOOGLE_CLOUD_PROJECT", default="")

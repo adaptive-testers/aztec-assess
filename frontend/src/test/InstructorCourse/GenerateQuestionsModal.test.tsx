@@ -29,6 +29,15 @@ function makeAxiosError(detail: string, status = 500): AxiosError {
   return error;
 }
 
+function makeRateLimitAxiosError(detail: string, retryAfter: number): AxiosError {
+  const error = new AxiosError(detail);
+  (error as unknown as { response: unknown }).response = {
+    data: { detail, retry_after: retryAfter, scope: "user", window: "minute", limit: 2 },
+    status: 429,
+  };
+  return error;
+}
+
 function renderModal() {
   return render(
     <GenerateQuestionsModal
@@ -77,7 +86,7 @@ describe("GenerateQuestionsModal", () => {
     expect(await screen.findByText("GCS upload failed.")).toBeInTheDocument();
   });
 
-  it("shows backend detail when deleting material fails", async () => {
+  it("shows generic message when deleting material fails with 5xx", async () => {
     const user = userEvent.setup();
     (privateApi.get as Mock).mockResolvedValueOnce({
       data: [
@@ -99,7 +108,7 @@ describe("GenerateQuestionsModal", () => {
     await user.click(screen.getByRole("button", { name: "Delete material" }));
 
     expect(
-      await screen.findByText("Failed to delete object in storage."),
+      await screen.findByText("Failed to delete material. Please try again."),
     ).toBeInTheDocument();
   });
 
@@ -126,6 +135,32 @@ describe("GenerateQuestionsModal", () => {
 
     expect(
       await screen.findByText("GEMINI_API_KEY is not configured."),
+    ).toBeInTheDocument();
+  });
+
+  it("shows retry hint when backend returns 429 with retry_after", async () => {
+    const user = userEvent.setup();
+    (privateApi.get as Mock).mockResolvedValueOnce({
+      data: [
+        {
+          id: "material-1",
+          original_filename: "notes.txt",
+          processing_status: "READY",
+          processing_error: "",
+        },
+      ],
+    });
+    (privateApi.post as Mock).mockRejectedValueOnce(
+      makeRateLimitAxiosError("AI request rate limit exceeded.", 45),
+    );
+
+    renderModal();
+
+    await screen.findByText("notes.txt");
+    await user.click(screen.getByRole("button", { name: "Generate Questions" }));
+
+    expect(
+      await screen.findByText("AI request rate limit exceeded. Try again in 45s."),
     ).toBeInTheDocument();
   });
 

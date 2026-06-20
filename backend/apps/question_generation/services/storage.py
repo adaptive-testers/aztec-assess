@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import re
 import uuid
 from pathlib import Path
 from typing import Any, BinaryIO, cast
@@ -27,7 +28,8 @@ def safe_upload_basename(filename: str) -> str:
     base = Path(str(filename)).name.strip()
     if not base or base in {".", ".."}:
         return "upload"
-    return base
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", base).strip("._")
+    return cleaned or "upload"
 
 
 def resolve_local_storage_path(storage_key: str) -> Path:

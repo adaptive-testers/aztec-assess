@@ -14,8 +14,8 @@ import {
 import { type Topic } from "../../types/quizTypes";
 
 import CreateQuestionModal from "./CreateQuestionModal";
-import TopicModal from "./TopicModal";
 import GenerateQuestionsModal from "./GenerateQuestionsModal";
+import TopicModal from "./TopicModal";
 
 type QuestionSource = "ai" | "manual";
 type Difficulty = "easy" | "medium" | "hard";

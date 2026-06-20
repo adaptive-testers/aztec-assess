@@ -80,6 +80,9 @@ CACHES = {
     }
 }
 
+# Keep CI deterministic and avoid shared throttle interference across tests.
+QUESTION_GENERATION_RATE_LIMIT_ENABLED = False
+
 # CI-specific JWT settings (shorter lifetimes for faster tests)
 SIMPLE_JWT = {
     "ACCESS_TOKEN_LIFETIME": timedelta(minutes=5),

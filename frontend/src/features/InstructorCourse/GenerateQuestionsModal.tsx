@@ -48,6 +48,15 @@ export interface GenerateQuestionsModalProps {
   onSuccess?: () => void;
 }
 
+function LoadingSpinner({ sizeClass = "h-4 w-4" }: { sizeClass?: string }) {
+  return (
+    <span className={`relative inline-block ${sizeClass}`} aria-hidden>
+      <span className="absolute inset-0 rounded-full border-2 border-[#2A2A2A]" />
+      <span className="absolute inset-0 animate-spin rounded-full border-2 border-transparent border-t-[#EF6262]" />
+    </span>
+  );
+}
+
 function makeLocalId(): string {
   return `${Date.now()}-${Math.random().toString(16).slice(2)}`;
 }
@@ -280,6 +289,7 @@ export default function GenerateQuestionsModal({
   const [uploading, setUploading] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [deletingMaterialId, setDeletingMaterialId] = useState<string | null>(null);
   const [editIndex, setEditIndex] = useState<number | null>(null);
   const [expandedChoiceIds, setExpandedChoiceIds] = useState<Set<string>>(
     () => new Set(),
@@ -290,14 +300,26 @@ export default function GenerateQuestionsModal({
     () => materials.filter((material) => material.processing_status === "READY"),
     [materials],
   );
+  const hasProcessingMaterials = useMemo(
+    () =>
+      materials.some(
+        (material) =>
+          material.processing_status === "PENDING" ||
+          material.processing_status === "PROCESSING",
+      ),
+    [materials],
+  );
 
   const requestClose = useCallback(() => {
+    if (generating || saving) {
+      return;
+    }
     if (generated.length > 0) {
       setShowDiscardConfirm(true);
       return;
     }
     onClose();
-  }, [generated.length, onClose]);
+  }, [generated.length, generating, onClose, saving]);
 
   const confirmDiscardAndClose = useCallback(() => {
     setShowDiscardConfirm(false);
@@ -357,6 +379,14 @@ export default function GenerateQuestionsModal({
   }, [chapterId, open, refreshMaterials]);
 
   useEffect(() => {
+    if (!open || !chapterId || !hasProcessingMaterials) return;
+    const timer = window.setInterval(() => {
+      void refreshMaterials(chapterId);
+    }, 3000);
+    return () => window.clearInterval(timer);
+  }, [chapterId, hasProcessingMaterials, open, refreshMaterials]);
+
+  useEffect(() => {
     if (open) return;
     setMaterials([]);
     setInstructions("");
@@ -370,6 +400,7 @@ export default function GenerateQuestionsModal({
     setUploading(false);
     setGenerating(false);
     setSaving(false);
+    setDeletingMaterialId(null);
     setEditIndex(null);
     setExpandedChoiceIds(new Set());
     setShowDiscardConfirm(false);
@@ -396,13 +427,20 @@ export default function GenerateQuestionsModal({
   async function handleDeleteMaterial(materialId: string) {
     if (!chapterId) return;
     setApiError(null);
+    setDeletingMaterialId(materialId);
     try {
       await privateApi.delete(
         QUIZZES.QUESTION_GENERATION_MATERIAL_DETAIL(chapterId, materialId),
       );
       await refreshMaterials(chapterId);
     } catch (err) {
-      setApiError(formatApiError(err, "Failed to delete material."));
+      setApiError(
+        formatApiError(err, "Failed to delete material. Please try again.", {
+          hideDetailOnStatuses: [500, 502, 503],
+        }),
+      );
+    } finally {
+      setDeletingMaterialId(null);
     }
   }
 
@@ -483,7 +521,6 @@ export default function GenerateQuestionsModal({
         type="button"
         onClick={() => {
           if (showDiscardConfirm) return;
-          if (saving) return;
           requestClose();
         }}
         className="fixed inset-0 z-0 cursor-default"
@@ -498,10 +535,10 @@ export default function GenerateQuestionsModal({
             type="button"
             onClick={() => {
               if (showDiscardConfirm) return;
-              if (saving) return;
               requestClose();
             }}
-            className="grid h-8 w-8 place-items-center rounded-[8px] hover:bg-[#202020]"
+            disabled={generating || saving}
+            className="grid h-8 w-8 place-items-center rounded-[8px] hover:bg-[#202020] disabled:cursor-not-allowed disabled:opacity-60"
             aria-label="Close"
           >
             <FiX className="h-5 w-5 text-[#A1A1AA]" />
@@ -515,7 +552,12 @@ export default function GenerateQuestionsModal({
             </div>
           )}
 
-          {generated.length === 0 ? (
+          {generating ? (
+            <div className="flex min-h-[360px] flex-col items-center justify-center gap-3 rounded-[10px] border border-[#404040] bg-[#151515] p-6 text-center">
+              <LoadingSpinner sizeClass="h-10 w-10" />
+              <p className="text-[14px] text-[#D4D4D8]">Generating questions...</p>
+            </div>
+          ) : generated.length === 0 ? (
             <div className="space-y-5">
               <div className="rounded-[10px] border border-[#404040] bg-[#151515] p-4">
                 <div className="flex items-center justify-between gap-3">
@@ -523,7 +565,7 @@ export default function GenerateQuestionsModal({
                   <button
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
-                    disabled={uploading || !chapterId}
+                    disabled={uploading || generating || saving || !chapterId}
                     className="inline-flex h-9 items-center gap-2 rounded-[6px] border border-[#404040] px-3 text-[13px] text-[#F1F5F9] hover:bg-[#202020] disabled:cursor-not-allowed disabled:opacity-60"
                   >
                     <FiUploadCloud className="h-4 w-4" />
@@ -572,7 +614,10 @@ export default function GenerateQuestionsModal({
                       <button
                         type="button"
                         onClick={() => void handleDeleteMaterial(material.id)}
-                        className="grid h-8 w-8 place-items-center rounded-[6px] text-[#A1A1AA] hover:bg-[#202020]"
+                        disabled={
+                          deletingMaterialId !== null || uploading || generating || saving
+                        }
+                        className="grid h-8 w-8 place-items-center rounded-[6px] text-[#A1A1AA] hover:bg-[#202020] disabled:cursor-not-allowed disabled:opacity-60"
                         aria-label="Delete material"
                       >
                         <FiTrash2 className="h-4 w-4" />
@@ -591,6 +636,7 @@ export default function GenerateQuestionsModal({
                     value={instructions}
                     onChange={(event) => setInstructions(event.target.value)}
                     placeholder="Example: Focus on applied scenarios or specific topics to emphasize."
+                    disabled={generating || saving || uploading}
                     className="mt-1 h-24 w-full resize-none rounded-[8px] border border-[#404040] bg-[#151515] p-3 text-[14px] text-[#F1F5F9] outline-none focus:border-[#6B6B6B]"
                   />
                 </label>
@@ -603,6 +649,7 @@ export default function GenerateQuestionsModal({
                     max={25}
                     value={questionCount}
                     onChange={(event) => setQuestionCount(event.target.value)}
+                    disabled={generating || saving || uploading}
                     className="mt-1 h-10 w-full rounded-[8px] border border-[#404040] bg-[#151515] px-3 text-[14px] text-[#F1F5F9] outline-none focus:border-[#6B6B6B]"
                   />
                 </label>
@@ -727,10 +774,9 @@ export default function GenerateQuestionsModal({
             type="button"
             onClick={() => {
               if (showDiscardConfirm) return;
-              if (saving) return;
               requestClose();
             }}
-            disabled={saving}
+            disabled={generating || saving}
             className="h-10 rounded-[6px] border border-[#404040] px-4 text-[14px] text-[#F1F5F9] hover:bg-[#202020] disabled:cursor-not-allowed disabled:opacity-60"
           >
             Cancel
@@ -741,6 +787,8 @@ export default function GenerateQuestionsModal({
               onClick={() => void handleGenerateQuestions()}
               disabled={
                 generating ||
+                uploading ||
+                deletingMaterialId !== null ||
                 !chapterId ||
                 readyMaterials.length === 0
               }

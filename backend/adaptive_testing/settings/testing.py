@@ -71,3 +71,6 @@ CACHES = {
         "BACKEND": "django.core.cache.backends.dummy.DummyCache",
     }
 }
+
+# Keep rate-limit deterministic for test suite unless explicitly enabled per test.
+QUESTION_GENERATION_RATE_LIMIT_ENABLED = False

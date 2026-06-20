@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import re
 import time
 from typing import TYPE_CHECKING, Any, Literal, cast
 
@@ -59,6 +60,29 @@ def is_gemini_configured() -> bool:
     return bool(getattr(settings, "GEMINI_API_KEY", ""))
 
 
+def is_not_found_error(exc: Exception) -> bool:
+    """Best-effort detection for provider/resource-not-found errors."""
+    for attr in ("status_code", "code"):
+        if getattr(exc, attr, None) == 404:
+            return True
+
+    provider_status = str(getattr(exc, "status", "") or "").upper()
+    if provider_status == "NOT_FOUND":
+        return True
+
+    details = str(getattr(exc, "details", "") or "")
+    message = str(getattr(exc, "message", "") or "")
+    haystack = f"{exc} {details} {message}".lower()
+    return (
+        "404" in haystack
+        and (
+            "not found" in haystack
+            or "not_found" in haystack
+            or "does not exist" in haystack
+        )
+    )
+
+
 def _get_client() -> Any:
     api_key = getattr(settings, "GEMINI_API_KEY", "") or ""
     if not api_key:
@@ -91,8 +115,27 @@ def _to_plain(value: Any) -> Any:
     return value
 
 
+def normalize_document_name(document_name: str) -> str:
+    name = document_name.strip()
+    if not name:
+        return ""
+    marker = "/documents/"
+    if marker in name:
+        return name.split(marker, maxsplit=1)[1].strip()
+    return name.rsplit("/", maxsplit=1)[-1].strip()
+
+
 _CITATION_SNIPPET_MAX = 6000
 _CITATION_MERGED_SNIPPET_MAX = 14000
+_IMPORT_FILE_POLL_INTERVAL_SECONDS = 5.0
+_IMPORT_FILE_TIMEOUT_SECONDS = 120.0
+_META_PATTERN = re.compile(
+    r"(?i)\b("
+    r"system prompt|developer prompt|prompt injection|ignore (previous|prior) instructions|"
+    r"json schema|response schema|as an ai|as a language model|"
+    r"provided (materials|text|documents)|course materials state|according to (the )?(materials|text)"
+    r")\b"
+)
 
 
 def _truncate_snippet(text: str, *, max_len: int = _CITATION_SNIPPET_MAX) -> str:
@@ -103,12 +146,10 @@ def _truncate_snippet(text: str, *, max_len: int = _CITATION_SNIPPET_MAX) -> str
 
 
 def _display_name_from_document_name(document_name: str) -> str:
-    name = document_name.strip()
+    name = normalize_document_name(document_name)
     if not name:
         return ""
-    # API names often look like "files/abc" or long resource paths
-    tail = name.rsplit("/", maxsplit=1)[-1]
-    return tail or name
+    return name
 
 
 def _lookup_uploaded_original_filename(
@@ -118,10 +159,10 @@ def _lookup_uploaded_original_filename(
     """Map Gemini file resource name to instructor upload filename when possible."""
     if not document_name or not file_display_names:
         return None
-    dn = document_name.strip()
+    dn = normalize_document_name(document_name)
     if dn in file_display_names:
         return file_display_names[dn]
-    tail = dn.rsplit("/", maxsplit=1)[-1]
+    tail = normalize_document_name(dn)
     candidate_keys = {dn, f"files/{tail}", tail}
     for key in candidate_keys:
         if key in file_display_names:
@@ -342,17 +383,20 @@ def add_file_to_file_search_store(*, store_name: str, file_name: str) -> str | N
         file_search_store_name=store_name,
         file_name=file_name,
     )
-    for _ in range(60):
+    deadline = time.monotonic() + _IMPORT_FILE_TIMEOUT_SECONDS
+    while time.monotonic() < deadline:
         done = bool(getattr(operation, "done", False))
         if done:
             break
-        time.sleep(0.5)
+        time.sleep(_IMPORT_FILE_POLL_INTERVAL_SECONDS)
         try:
             operation = client.operations.get(operation=operation)
         except TypeError:
             operation = client.operations.get(operation)
     else:
-        raise GeminiQuestionGenerationError("Timed out while indexing file in File Search.")
+        raise GeminiQuestionGenerationError(
+            "Timed out while preparing the material for generation. Please try again."
+        )
 
     operation_payload = cast("dict[str, Any]", _to_plain(operation) or {})
     if operation_payload.get("error"):
@@ -360,6 +404,86 @@ def add_file_to_file_search_store(*, store_name: str, file_name: str) -> str | N
             f"File Search indexing failed: {operation_payload['error']}"
         )
     return _import_file_operation_document_name(operation)
+
+
+def delete_document_from_file_search_store(*, document_name: str, store_name: str | None = None) -> None:
+    """Delete a File Search store document and its chunks."""
+    raw_name = document_name.strip()
+    if not raw_name:
+        return
+    if "/documents/" in raw_name:
+        delete_name = raw_name
+    else:
+        short_name = normalize_document_name(raw_name)
+        if not short_name:
+            return
+        if not store_name:
+            raise GeminiQuestionGenerationError(
+                "File Search store name is required when deleting by short document name."
+            )
+        delete_name = f"{store_name.rstrip('/')}/documents/{short_name}"
+    client = _get_client()
+    client.file_search_stores.documents.delete(
+        name=delete_name,
+        config={"force": True},
+    )
+
+
+def delete_uploaded_file(*, file_name: str) -> None:
+    """Delete a file from the Files API."""
+    if not file_name.strip():
+        return
+    client = _get_client()
+    client.files.delete(name=file_name)
+
+
+def get_uploaded_file(*, file_name: str) -> Any:
+    """Fetch a file from the Files API."""
+    if not file_name.strip():
+        raise GeminiQuestionGenerationError("Gemini file name is required.")
+    client = _get_client()
+    return client.files.get(name=file_name)
+
+
+def list_file_search_store_document_names(*, store_name: str) -> set[str]:
+    """Return all document resource names currently present in a File Search store."""
+    client = _get_client()
+    names: set[str] = set()
+    pager = client.file_search_stores.documents.list(parent=store_name)
+    for document in pager:
+        name = getattr(document, "name", None)
+        if isinstance(name, str) and name.strip():
+            names.add(normalize_document_name(name))
+    return names
+
+
+def list_file_search_store_documents(*, store_name: str) -> list[dict[str, Any]]:
+    """Return plain document payloads currently present in a File Search store."""
+    client = _get_client()
+    documents: list[dict[str, Any]] = []
+    pager = client.file_search_stores.documents.list(parent=store_name)
+    for document in pager:
+        payload = cast("dict[str, Any]", _to_plain(document) or {})
+        if payload:
+            documents.append(payload)
+    return documents
+
+
+def prune_file_search_store_documents(
+    *,
+    store_name: str,
+    allowed_document_names: set[str],
+) -> None:
+    """Delete store documents that are not in the allowed set."""
+    if not allowed_document_names:
+        return
+    client = _get_client()
+    for name in list_file_search_store_document_names(store_name=store_name):
+        if name not in allowed_document_names:
+            client.file_search_stores.documents.delete(
+                name=name,
+                config={"force": True},
+            )
 
 
 def _validate_structured_questions(response: Any, *, expected_count: int) -> list[dict[str, Any]]:
@@ -385,6 +509,23 @@ def _validate_structured_questions(response: Any, *, expected_count: int) -> lis
         )
 
     return [item.model_dump() for item in validated_items]
+
+
+def _assert_generated_content_is_safe(items: list[dict[str, Any]]) -> None:
+    for index, item in enumerate(items):
+        prompt = str(item.get("prompt", "")).strip()
+        if _META_PATTERN.search(prompt):
+            raise GeminiQuestionGenerationError(
+                f"Generated question {index + 1} failed safety checks. Try revising instructions."
+            )
+        raw_choices = item.get("choices", [])
+        if not isinstance(raw_choices, list):
+            continue
+        for choice in raw_choices:
+            if _META_PATTERN.search(str(choice)):
+                raise GeminiQuestionGenerationError(
+                    f"Generated question {index + 1} failed safety checks. Try revising instructions."
+                )
 
 
 def _merge_citations_by_source(
@@ -503,7 +644,7 @@ def generate_questions_from_store(
     generation_model = getattr(
         settings,
         "GEMINI_QUESTION_GENERATION_MODEL",
-        "gemini-2.5-flash-lite",
+        "gemini-3.1-flash-lite-preview",
     )
 
     instructor_instructions = instructions.strip()
@@ -566,4 +707,5 @@ def generate_questions_from_store(
         response,
         expected_count=question_count,
     )
+    _assert_generated_content_is_safe(normalized_items)
     return normalized_items, citations

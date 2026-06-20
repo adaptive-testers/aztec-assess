@@ -22,7 +22,7 @@ from .serializers import (
     QuestionGenerationRequestSerializer,
     QuestionGenerationResponseSerializer,
 )
-from .services import gemini, material_processing
+from .services import gemini, material_processing, rate_limits
 from .services.storage import delete_material_file, upload_material_file
 
 logger = logging.getLogger(__name__)
@@ -63,6 +63,19 @@ def _chapter_file_display_name_map(
                 if rest:
                     file_display_names.setdefault(rest, orig)
     return file_display_names, single_upload
+
+
+def _rate_limit_response(exc: rate_limits.GeminiRateLimitExceeded) -> Response:
+    body = {
+        "detail": "AI request rate limit exceeded.",
+        "scope": exc.scope,
+        "window": exc.window,
+        "limit": exc.limit,
+        "retry_after": exc.retry_after_seconds,
+    }
+    response = Response(body, status=status.HTTP_429_TOO_MANY_REQUESTS)
+    response["Retry-After"] = str(exc.retry_after_seconds)
+    return response
 
 
 if TYPE_CHECKING:
@@ -119,6 +132,7 @@ class ChapterMaterialListCreateView(generics.GenericAPIView):
             )
             if created and material.processing_status == MaterialProcessingStatus.READY:
                 try:
+                    rate_limits.enforce_gemini_rate_limit(user=request.user)
                     if not material.gemini_file_name:
                         raise RuntimeError("Linked material is missing Gemini file reference.")
                     store = gemini.ensure_chapter_file_search_store(chapter)
@@ -129,6 +143,8 @@ class ChapterMaterialListCreateView(generics.GenericAPIView):
                     if doc_name:
                         link.file_search_document_name = doc_name
                         link.save(update_fields=["file_search_document_name"])
+                except rate_limits.GeminiRateLimitExceeded as exc:
+                    return _rate_limit_response(exc)
                 except Exception:  # noqa: BLE001
                     logger.exception("Failed to index linked material for chapter %s", chapter.pk)
                     material.processing_status = MaterialProcessingStatus.FAILED
@@ -182,7 +198,10 @@ class ChapterMaterialListCreateView(generics.GenericAPIView):
             )
 
         try:
+            rate_limits.enforce_gemini_rate_limit(user=request.user)
             material_processing.process_material_for_chapter(material=material, chapter=chapter)
+        except rate_limits.GeminiRateLimitExceeded as exc:
+            return _rate_limit_response(exc)
         except Exception:  # noqa: BLE001
             logger.exception("Material processing failed for material %s", material.pk)
             material.refresh_from_db()
@@ -216,9 +235,32 @@ class ChapterMaterialDeleteView(generics.DestroyAPIView):
         chapter = self.get_chapter()
         self.check_object_permissions(request, chapter.course)
         material = self.get_object()
+        link = ChapterMaterialLink.objects.filter(chapter=chapter, material=material).first()
+        store_name = getattr(getattr(chapter, "question_generation_index", None), "file_search_store_name", None)
 
         try:
             with transaction.atomic():
+                if link and link.file_search_document_name:
+                    try:
+                        gemini.delete_document_from_file_search_store(
+                            document_name=link.file_search_document_name,
+                            store_name=store_name,
+                        )
+                    except Exception as exc:  # noqa: BLE001
+                        if gemini.is_not_found_error(exc):
+                            logger.info(
+                                "File Search document %s already absent for material %s",
+                                link.file_search_document_name,
+                                material.pk,
+                            )
+                        else:
+                            logger.warning(
+                                "Failed to remove File Search document %s for material %s: %s",
+                                link.file_search_document_name,
+                                material.pk,
+                                exc,
+                            )
+
                 ChapterMaterialLink.objects.filter(chapter=chapter, material=material).delete()
                 has_links = ChapterMaterialLink.objects.filter(material=material).exists()
                 if not has_links:
@@ -226,6 +268,15 @@ class ChapterMaterialDeleteView(generics.DestroyAPIView):
                         delete_material_file(material.storage_key)
                     except Exception as exc:  # noqa: BLE001
                         raise RuntimeError(f"Failed to delete material file from storage: {exc}") from exc
+                    if material.gemini_file_name:
+                        try:
+                            gemini.delete_uploaded_file(file_name=material.gemini_file_name)
+                        except Exception:  # noqa: BLE001
+                            logger.warning(
+                                "Failed to delete Gemini file %s for material %s",
+                                material.gemini_file_name,
+                                material.pk,
+                            )
                     material.delete()
             return Response(status=status.HTTP_204_NO_CONTENT)
         except Exception as exc:  # noqa: BLE001
@@ -272,7 +323,18 @@ class ChapterQuestionGenerationView(generics.GenericAPIView):
         file_display_names, single_upload_original_name = _chapter_file_display_name_map(chapter)
 
         try:
+            rate_limits.enforce_gemini_rate_limit(user=request.user)
             store = gemini.ensure_chapter_file_search_store(chapter)
+            existing_doc_names = gemini.list_file_search_store_document_names(
+                store_name=store.file_search_store_name
+            )
+            for material in linked_materials:
+                material_processing.ensure_material_available_for_generation(
+                    material=material,
+                    chapter=chapter,
+                    store_name=store.file_search_store_name,
+                    existing_document_names=existing_doc_names,
+                )
             generated_questions, citations = gemini.generate_questions_from_store(
                 store_name=store.file_search_store_name,
                 instructions=serializer.validated_data.get("instructions", ""),
@@ -280,6 +342,8 @@ class ChapterQuestionGenerationView(generics.GenericAPIView):
                 file_display_names=file_display_names,
                 single_upload_original_name=single_upload_original_name,
             )
+        except rate_limits.GeminiRateLimitExceeded as exc:
+            return _rate_limit_response(exc)
         except gemini.GeminiQuestionGenerationError as exc:
             return Response(
                 {"detail": str(exc)},

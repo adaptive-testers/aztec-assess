@@ -106,3 +106,26 @@ class ChapterFileSearchIndex(models.Model):
 
     def __str__(self) -> str:  # pragma: no cover
         return f"{self.chapter.pk}: {self.file_search_store_name}"
+
+
+class QuestionGenerationRateLimitOverride(models.Model):
+    """Per-user override for AI question-generation rate limits."""
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="question_generation_rate_limit_override",
+    )
+    is_active = models.BooleanField(default=True)
+    bypass_limits = models.BooleanField(default=False)
+    minute_limit = models.PositiveIntegerField(null=True, blank=True)
+    day_limit = models.PositiveIntegerField(null=True, blank=True)
+    notes = models.TextField(blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["user__id"]
+
+    def __str__(self) -> str:  # pragma: no cover
+        return f"Rate override for user={self.user.pk} active={self.is_active}"

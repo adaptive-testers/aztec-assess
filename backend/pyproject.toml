@@ -7,6 +7,8 @@ authors = [
 ]
 license = "MIT"
 readme = "../README.md"
+
+[tool.poetry]
 package-mode = false
 
 [tool.poetry.dependencies]
@@ -25,6 +27,7 @@ gunicorn = "^25.3.0"
 google-genai = "^1.36.0"
 google-cloud-storage = "^3.6.0"
 pydantic = "^2.12.5"
+redis = "^7.4.0"
 
 [tool.poetry.group.dev.dependencies]
 ruff = "^0.15.11"
